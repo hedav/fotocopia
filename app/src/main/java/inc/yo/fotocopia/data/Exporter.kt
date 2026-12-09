@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.core.content.FileProvider
+import inc.yo.fotocopia.Settings
 import inc.yo.fotocopia.processing.ImageFiles
 import inc.yo.fotocopia.processing.ScanMode
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ object Exporter {
         size: PageSize,
         /** null = cada página con su propio filtro. */
         mode: ScanMode? = null,
+        watermark: String? = null,
     ): File = withContext(Dispatchers.IO) {
         val pdf = PdfDocument()
         try {
@@ -67,6 +69,7 @@ object Exporter {
                 }
                 pdfPage.canvas.drawColor(android.graphics.Color.WHITE)
                 pdfPage.canvas.drawBitmap(image, null, target, Paint(Paint.FILTER_BITMAP_FLAG))
+                watermark?.let { drawWatermark(pdfPage.canvas, pageW.toFloat(), pageH.toFloat(), it) }
                 pdf.finishPage(pdfPage)
 
                 if (image !== bitmap) image.recycle()
@@ -98,6 +101,7 @@ object Exporter {
         size: PageSize,
         mode: ScanMode? = null,
         scale: Float = 1f,
+        watermark: String? = null,
     ): File = withContext(Dispatchers.IO) {
         val pdf = PdfDocument()
         try {
@@ -114,6 +118,7 @@ object Exporter {
                 if (image !== card) image.recycle()
                 card.recycle()
             }
+            watermark?.let { drawWatermark(canvas, size.widthPt.toFloat(), size.heightPt.toFloat(), it) }
             pdf.finishPage(pdfPage)
             exportFile(context, "${safeName(name)}${suffix(mode)}.pdf").also { file ->
                 FileOutputStream(file).use { pdf.writeTo(it) }
@@ -121,6 +126,52 @@ object Exporter {
         } finally {
             pdf.close()
         }
+    }
+
+    /** PDF de un documento según su tipo (hojas o identidad), con su marca de agua. */
+    suspend fun buildDocumentPdf(
+        context: Context,
+        repository: Repository,
+        document: DocumentEntity,
+        pages: List<PageEntity>,
+        size: PageSize,
+        mode: ScanMode? = null,
+    ): File =
+        if (document.kind == DocumentKind.ID.name) {
+            buildIdPdf(context, repository, document.name, pages, size, mode, Settings.idScale(context), document.watermark)
+        } else {
+            buildPdf(context, repository, document.name, pages, size, mode, document.watermark)
+        }
+
+    /**
+     * Estampa [text] repetido en diagonal, gris translúcido, sobre toda la hoja de [width]×[height]
+     * (en las unidades del lienzo). [textSize] por defecto pensado para puntos PDF.
+     */
+    fun drawWatermark(canvas: android.graphics.Canvas, width: Float, height: Float, text: String, textSize: Float = 15f) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(70, 40, 40, 40)
+            this.textSize = textSize
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+        }
+        val line = text.replace('\n', ' ')
+        val step = paint.measureText(line) + textSize * 3
+        val rowGap = textSize * 5
+        val diagonal = kotlin.math.hypot(width, height)
+        canvas.save()
+        canvas.rotate(-30f, width / 2, height / 2)
+        var y = height / 2 - diagonal / 2
+        var row = 0
+        while (y < height / 2 + diagonal / 2) {
+            // Filas alternadas desplazadas, como un sello repetido.
+            var x = width / 2 - diagonal / 2 - (if (row % 2 == 0) 0f else step / 2)
+            while (x < width / 2 + diagonal / 2) {
+                canvas.drawText(line, x, y, paint)
+                x += step
+            }
+            y += rowGap
+            row++
+        }
+        canvas.restore()
     }
 
     /** Posición (en puntos) del frente y el reverso dentro de la hoja. */

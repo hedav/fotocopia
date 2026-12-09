@@ -112,8 +112,9 @@ fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () ->
         busy = true
         scope.launch {
             try {
+                val document = repository.documentOnce(doc.id) ?: return@launch
                 val pages = repository.pagesOnce(doc.id)
-                val file = Exporter.buildPdf(context, repository, doc.name, pages, Settings.pageSize(context))
+                val file = Exporter.buildDocumentPdf(context, repository, document, pages, Settings.pageSize(context))
                 Exporter.share(context, file, "application/pdf")
             } catch (e: Exception) {
                 Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()

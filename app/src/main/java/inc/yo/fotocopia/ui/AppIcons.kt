@@ -56,6 +56,12 @@ object AppIcons {
             "M14 9h5v1.5h-5z M14 12h5v1.5h-5z"
     )
 
+    /** Gota: marca de agua. */
+    val Watermark = icon(
+        "M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2C20 10.48 17.33 6.55 12 2z" +
+            "m0 18c-3.35 0-6-2.57-6-6.2 0-2.34 1.95-5.44 6-9.14 4.05 3.7 6 6.79 6 9.14 0 3.63-2.65 6.2-6 6.2z"
+    )
+
     val Download = icon("M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
 
     private fun icon(path: String): ImageVector =

@@ -24,6 +24,8 @@ data class DocumentEntity(
     val updatedAt: Long,
     /** [DocumentKind]: DOC (hojas) o ID (documento de identidad: frente y reverso en una hoja). */
     @ColumnInfo(defaultValue = "DOC") val kind: String = DocumentKind.DOC.name,
+    /** Texto de la marca de agua que se estampa en el PDF; null = sin marca. */
+    val watermark: String? = null,
 )
 
 enum class DocumentKind { DOC, ID }
@@ -110,6 +112,9 @@ interface ScanDao {
     @Query("UPDATE documents SET name = :name, updatedAt = :now WHERE id = :id")
     suspend fun rename(id: Long, name: String, now: Long)
 
+    @Query("UPDATE documents SET watermark = :text, updatedAt = :now WHERE id = :id")
+    suspend fun setWatermark(id: Long, text: String?, now: Long)
+
     @Query("UPDATE documents SET updatedAt = :now WHERE id = :id")
     suspend fun touch(id: Long, now: Long)
 
@@ -131,7 +136,7 @@ interface ScanDao {
     suspend fun emptyDocuments(): List<DocumentEntity>
 }
 
-@Database(entities = [DocumentEntity::class, PageEntity::class], version = 3, exportSchema = false)
+@Database(entities = [DocumentEntity::class, PageEntity::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): ScanDao
 
@@ -147,6 +152,13 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE documents ADD COLUMN kind TEXT NOT NULL DEFAULT 'DOC'")
+            }
+        }
+
+        /** v4: marca de agua por documento. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE documents ADD COLUMN watermark TEXT")
             }
         }
     }

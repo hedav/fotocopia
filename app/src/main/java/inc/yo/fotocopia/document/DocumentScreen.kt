@@ -122,8 +122,10 @@ fun DocumentScreen(
 
     /** PDF del documento: hojas normales, o frente y reverso en una hoja si es de identidad. */
     suspend fun pdf(size: PageSize, mode: ScanMode? = null) =
-        if (isId) Exporter.buildIdPdf(context, repository, name, pages, size, mode, idScale)
-        else Exporter.buildPdf(context, repository, name, pages, size, mode)
+        Exporter.buildDocumentPdf(context, repository, document!!, pages, size, mode)
+
+    var editingWatermark by remember { mutableStateOf(false) }
+    val watermark = document?.watermark
 
     fun runExport(block: suspend () -> Unit) {
         busy = true
@@ -151,6 +153,7 @@ fun DocumentScreen(
         Scaffold(
             containerColor = Palette.Paper,
             topBar = {
+                Column {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Palette.Paper),
                     title = {
@@ -171,6 +174,13 @@ fun DocumentScreen(
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
                     },
                     actions = {
+                        IconButton(onClick = { editingWatermark = true }, enabled = document != null) {
+                            Icon(
+                                AppIcons.Watermark,
+                                "Marca de agua",
+                                tint = if (watermark != null) Palette.Accent else Palette.Ink,
+                            )
+                        }
                         // Compartir directo: PDF con la última hoja elegida y el filtro de cada página.
                         IconButton(
                             enabled = !busy && pages.isNotEmpty(),
@@ -183,6 +193,8 @@ fun DocumentScreen(
                         ) { Icon(Icons.Default.Share, "Compartir PDF") }
                     },
                 )
+                    if (watermark != null) WatermarkStrip(watermark) { editingWatermark = true }
+                }
             },
             bottomBar = {
                 ScanBar(
@@ -243,6 +255,17 @@ fun DocumentScreen(
                 runExport {
                     Exporter.share(context, pdf(size, filter.mode), "application/pdf")
                 }
+            },
+        )
+    }
+
+    if (editingWatermark) {
+        WatermarkSheet(
+            current = watermark,
+            onDismiss = { editingWatermark = false },
+            onApply = { text ->
+                editingWatermark = false
+                scope.launch { repository.setWatermark(documentId, text) }
             },
         )
     }
@@ -374,3 +397,29 @@ private fun SheetRow(label: String, content: @Composable () -> Unit) {
     }
 }
 
+
+/** Franja que recuerda que el PDF saldrá con marca de agua; tocarla la edita. */
+@Composable
+private fun WatermarkStrip(text: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.Accent.copy(alpha = 0.08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Watermark, null, tint = Palette.Accent, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text("Editar", style = MaterialTheme.typography.labelLarge, color = Palette.Accent)
+    }
+}

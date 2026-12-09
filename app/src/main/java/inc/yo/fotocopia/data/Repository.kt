@@ -32,6 +32,12 @@ class Repository(private val context: Context, private val dao: ScanDao) {
 
     suspend fun page(id: Long) = dao.page(id)
 
+    suspend fun documentOnce(id: Long) = dao.documentOnce(id)
+
+    /** Guarda la marca de agua del documento (vacía = quitarla). */
+    suspend fun setWatermark(documentId: Long, text: String?) =
+        dao.setWatermark(documentId, text?.trim()?.ifBlank { null }, System.currentTimeMillis())
+
     /** Crea un documento vacío (p. ej. un documento de identidad que se llenará lado por lado). */
     suspend fun createDocument(kind: DocumentKind): Long = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
