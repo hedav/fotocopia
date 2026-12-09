@@ -156,6 +156,18 @@ fun DocumentScreen(
                     navigationIcon = {
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
                     },
+                    actions = {
+                        // Compartir directo: PDF con la última hoja elegida y el filtro de cada página.
+                        IconButton(
+                            enabled = !busy && pages.isNotEmpty(),
+                            onClick = {
+                                runExport {
+                                    val file = Exporter.buildPdf(context, repository, name, pages, Settings.pageSize(context))
+                                    Exporter.share(context, file, "application/pdf")
+                                }
+                            },
+                        ) { Icon(Icons.Default.Share, "Compartir PDF") }
+                    },
                 )
             },
             bottomBar = {
