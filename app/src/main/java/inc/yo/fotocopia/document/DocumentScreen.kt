@@ -108,7 +108,7 @@ fun DocumentScreen(
     var pages by remember { mutableStateOf(emptyList<PageEntity>()) }
     LaunchedEffect(stored) { stored?.let { pages = it } }
 
-    val importer = rememberImageImport(documentId) { /* ya estamos en el documento */ }
+    val importer = rememberImageImport(documentId, onDone = { /* ya estamos en el documento */ })
 
     var busy by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }

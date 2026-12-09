@@ -136,7 +136,7 @@ class ImageImport internal constructor() {
  * y llama a [onDone] con el documento. [documentId] <= 0 crea un documento nuevo.
  */
 @Composable
-fun rememberImageImport(documentId: Long, onDone: (Long) -> Unit): ImageImport {
+fun rememberImageImport(documentId: Long, onDone: (Long) -> Unit, folderId: Long? = null): ImageImport {
     val context = LocalContext.current
     val repository = repository()
     val scope = rememberCoroutineScope()
@@ -147,7 +147,7 @@ fun rememberImageImport(documentId: Long, onDone: (Long) -> Unit): ImageImport {
             state.progress = 0 to uris.size
             scope.launch {
                 try {
-                    val result = repository.importImages(documentId, uris) { done, total -> state.progress = done to total }
+                    val result = repository.importImages(documentId, uris, folderId) { done, total -> state.progress = done to total }
                     if (result.failed > 0) {
                         Toast.makeText(context, "${result.failed} imagen(es) no se pudieron leer", Toast.LENGTH_LONG).show()
                     }

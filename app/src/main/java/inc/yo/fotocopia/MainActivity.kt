@@ -75,7 +75,18 @@ private fun AppNavigation(shared: List<Uri>, onSharedConsumed: () -> Unit) {
         navArgument("isNew") { type = NavType.BoolType },
     )
 
-    fun openDocument(docId: Long) = nav.navigate("document/$docId") { popUpTo("library") }
+    /** Abre el documento dejando debajo su carpeta (si tiene), para que "atrás" vuelva ahí. */
+    fun openDocument(docId: Long) {
+        scope.launch {
+            val folderId = repository.documentOnce(docId)?.folderId
+            if (folderId != null) {
+                nav.navigate("folder/$folderId") { popUpTo("library") }
+                nav.navigate("document/$docId")
+            } else {
+                nav.navigate("document/$docId") { popUpTo("library") }
+            }
+        }
+    }
 
     // Importación global: imágenes compartidas desde otra app crean un documento nuevo.
     val sharedImport = rememberImageImport(documentId = -1, onDone = ::openDocument)
@@ -90,19 +101,39 @@ private fun AppNavigation(shared: List<Uri>, onSharedConsumed: () -> Unit) {
         composable("library") {
             val importer = rememberImageImport(documentId = -1, onDone = ::openDocument)
             LibraryScreen(
+                folderId = null,
                 importer = if (sharedImport.busy) sharedImport else importer,
                 onOpen = ::openDocument,
                 onCamera = { nav.navigate("camera/-1") },
                 onNewId = {
                     scope.launch { openDocument(repository.createDocument(DocumentKind.ID)) }
                 },
+                onOpenFolder = { nav.navigate("folder/$it") },
             )
         }
-        composable("camera/{docId}", arguments = docArg) { entry ->
+        composable("folder/{folderId}", arguments = listOf(navArgument("folderId") { type = NavType.LongType })) { entry ->
+            val folderId = entry.arguments!!.getLong("folderId")
+            val importer = rememberImageImport(documentId = -1, onDone = ::openDocument, folderId = folderId)
+            LibraryScreen(
+                folderId = folderId,
+                importer = importer,
+                onOpen = { nav.navigate("document/$it") },
+                onCamera = { nav.navigate("camera/-1?folder=$folderId") },
+                onNewId = {
+                    scope.launch { openDocument(repository.createDocument(DocumentKind.ID, folderId)) }
+                },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable(
+            "camera/{docId}?folder={folder}",
+            arguments = docArg + navArgument("folder") { type = NavType.LongType; defaultValue = -1L },
+        ) { entry ->
             CameraScreen(
                 documentId = entry.arguments!!.getLong("docId"),
+                folderId = entry.arguments!!.getLong("folder").takeIf { it > 0 },
                 onPageCreated = { pageId ->
-                    nav.navigate("crop/$pageId/true") { popUpTo("camera/{docId}") { inclusive = true } }
+                    nav.navigate("crop/$pageId/true") { popUpTo("camera/{docId}?folder={folder}") { inclusive = true } }
                 },
                 onImported = ::openDocument,
                 onBack = { nav.popBackStack() },

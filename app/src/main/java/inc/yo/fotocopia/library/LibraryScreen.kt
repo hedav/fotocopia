@@ -1,6 +1,12 @@
 package inc.yo.fotocopia.library
 
 import android.widget.Toast
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.PathEffect
+import inc.yo.fotocopia.data.FolderSummary
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -95,11 +101,28 @@ import java.util.Locale
 private val Spanish = Locale("es")
 
 @Composable
-fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () -> Unit, onNewId: () -> Unit) {
+fun LibraryScreen(
+    /** null = inicio (carpetas + documentos sueltos); un id = dentro de esa carpeta. */
+    folderId: Long?,
+    importer: ImageImport,
+    onOpen: (Long) -> Unit,
+    onCamera: () -> Unit,
+    onNewId: () -> Unit,
+    onOpenFolder: (Long) -> Unit = {},
+    onBack: () -> Unit = {},
+) {
     val context = LocalContext.current
     val repository = repository()
     val scope = rememberCoroutineScope()
-    val documents by repository.documents.collectAsState(initial = null)
+    val documents by remember(folderId) { repository.documents(folderId) }.collectAsState(initial = null)
+    val folders by repository.folders.collectAsState(initial = emptyList())
+    val folder by remember(folderId) { folderId?.let { repository.folder(it) } ?: kotlinx.coroutines.flow.flowOf(null) }
+        .collectAsState(initial = null)
+
+    var newFolder by remember { mutableStateOf(false) }
+    var folderToRename by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var folderToDelete by remember { mutableStateOf<Pair<Long, String>?>(null) }
+    var toMove by remember { mutableStateOf<DocumentSummary?>(null) }
 
     var fabOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -131,10 +154,41 @@ fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () ->
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item { Header(count = list?.size) }
-
-            if (list != null && list.isEmpty()) {
-                item { EmptyState() }
+            if (folderId == null) {
+                item { Header(count = list?.size) }
+                item {
+                    FoldersRow(
+                        folders = folders,
+                        onOpen = onOpenFolder,
+                        onNew = { newFolder = true },
+                        onRename = { folderToRename = it.id to it.name },
+                        onDelete = { folderToDelete = it.id to it.name },
+                    )
+                }
+                if (list != null && list.isEmpty() && folders.isEmpty()) {
+                    item { EmptyState() }
+                }
+            } else {
+                item {
+                    FolderHeader(
+                        name = folder?.name.orEmpty(),
+                        count = list?.size,
+                        onBack = onBack,
+                        onRename = { folder?.let { folderToRename = it.id to it.name } },
+                        onDelete = { folder?.let { folderToDelete = it.id to it.name } },
+                    )
+                }
+                if (list != null && list.isEmpty()) {
+                    item {
+                        Text(
+                            "Carpeta vacía.\nToca + para escanear o importar aquí,\no mueve documentos desde el inicio con ⋮.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Palette.Muted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 80.dp),
+                        )
+                    }
+                }
             }
 
             groupByDate(list.orEmpty()).forEach { (section, docs) ->
@@ -152,6 +206,7 @@ fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () ->
                         onOpen = { onOpen(doc.id) },
                         onShare = { share(doc) },
                         onRename = { toRename = doc },
+                        onMove = { toMove = doc },
                         onDelete = { toDelete = doc },
                     )
                 }
@@ -184,6 +239,55 @@ fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () ->
                 }) { Text("Eliminar") }
             },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancelar") } },
+        )
+    }
+
+    if (newFolder) {
+        NameDialog("Nueva carpeta", "", "Crear", onDismiss = { newFolder = false }) { name ->
+            newFolder = false
+            scope.launch { repository.createFolder(name) }
+        }
+    }
+
+    folderToRename?.let { (id, name) ->
+        NameDialog("Renombrar carpeta", name, "Guardar", onDismiss = { folderToRename = null }) { newName ->
+            folderToRename = null
+            scope.launch { repository.renameFolder(id, newName) }
+        }
+    }
+
+    folderToDelete?.let { (id, name) ->
+        AlertDialog(
+            onDismissRequest = { folderToDelete = null },
+            title = { Text("Eliminar carpeta") },
+            text = { Text("Se elimina «$name». Sus documentos no se borran: vuelven al inicio.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    folderToDelete = null
+                    scope.launch {
+                        repository.deleteFolder(id)
+                        if (id == folderId) onBack()
+                    }
+                }) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { folderToDelete = null }) { Text("Cancelar") } },
+        )
+    }
+
+    toMove?.let { doc ->
+        MoveDialog(
+            docName = doc.name,
+            folders = folders,
+            current = folderId,
+            onDismiss = { toMove = null },
+            onMove = { target ->
+                toMove = null
+                scope.launch { repository.moveDocument(doc.id, target) }
+            },
+            onMoveToNew = { name ->
+                toMove = null
+                scope.launch { repository.moveDocument(doc.id, repository.createFolder(name)) }
+            },
         )
     }
 
@@ -242,6 +346,7 @@ private fun DocumentRow(
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -299,6 +404,7 @@ private fun DocumentRow(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 MenuItem(Icons.Default.Share, "Compartir PDF") { menu = false; onShare() }
                 MenuItem(Icons.Default.Edit, "Renombrar") { menu = false; onRename() }
+                MenuItem(AppIcons.MoveToFolder, "Mover a carpeta") { menu = false; onMove() }
                 MenuItem(Icons.Default.Delete, "Eliminar") { menu = false; onDelete() }
             }
         }
@@ -457,4 +563,192 @@ private fun groupByDate(docs: List<DocumentSummary>): List<Pair<String, List<Doc
             else -> "Anteriores"
         }
     }.toList()
+}
+
+/** Fila horizontal de carpetas con tarjeta "Nueva carpeta" al final. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FoldersRow(
+    folders: List<FolderSummary>,
+    onOpen: (Long) -> Unit,
+    onNew: () -> Unit,
+    onRename: (FolderSummary) -> Unit,
+    onDelete: (FolderSummary) -> Unit,
+) {
+    Column {
+        Text(
+            "CARPETAS",
+            style = MaterialTheme.typography.labelMedium,
+            color = Palette.Muted,
+            modifier = Modifier.padding(top = 6.dp, bottom = 10.dp, start = 4.dp),
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(folders, key = { it.id }) { f ->
+                var menu by remember { mutableStateOf(false) }
+                val shape = RoundedCornerShape(16.dp)
+                Box {
+                    Column(
+                        Modifier
+                            .width(132.dp)
+                            .clip(shape)
+                            .background(Palette.Card)
+                            .border(1.dp, Palette.Line, shape)
+                            .combinedClickable(onClick = { onOpen(f.id) }, onLongClick = { menu = true })
+                            .padding(14.dp),
+                    ) {
+                        Box(
+                            Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Accent.copy(alpha = 0.1f)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(AppIcons.Folder, null, tint = Palette.Accent, modifier = Modifier.size(22.dp)) }
+                        Spacer(Modifier.height(12.dp))
+                        Text(f.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (f.docCount == 1) "1 documento" else "${f.docCount} documentos",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Palette.Muted,
+                        )
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        MenuItem(Icons.Default.Edit, "Renombrar") { menu = false; onRename(f) }
+                        MenuItem(Icons.Default.Delete, "Eliminar") { menu = false; onDelete(f) }
+                    }
+                }
+            }
+            item {
+                val shape = RoundedCornerShape(16.dp)
+                Column(
+                    Modifier
+                        .width(132.dp)
+                        .clip(shape)
+                        .dashed(Palette.Muted)
+                        .clickable(onClick = onNew)
+                        .padding(14.dp),
+                ) {
+                    Box(
+                        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Chip),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Default.Add, null, tint = Palette.Ink, modifier = Modifier.size(22.dp)) }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Nueva carpeta", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Organiza tus escaneos", style = MaterialTheme.typography.bodySmall, color = Palette.Muted, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** Encabezado dentro de una carpeta: volver, nombre grande y menú. */
+@Composable
+private fun FolderHeader(name: String, count: Int?, onBack: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.statusBarsPadding().padding(top = 8.dp, bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Atrás") }
+            Spacer(Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Opciones de carpeta") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    MenuItem(Icons.Default.Edit, "Renombrar carpeta") { menu = false; onRename() }
+                    MenuItem(Icons.Default.Delete, "Eliminar carpeta") { menu = false; onDelete() }
+                }
+            }
+        }
+        Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Accent.copy(alpha = 0.1f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(AppIcons.Folder, null, tint = Palette.Accent, modifier = Modifier.size(26.dp)) }
+            Spacer(Modifier.width(14.dp))
+            Column {
+                Text(name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (count != null) {
+                    Text(
+                        if (count == 1) "1 documento" else "$count documentos",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Palette.Muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Elegir destino: inicio, una carpeta existente o una nueva. */
+@Composable
+private fun MoveDialog(
+    docName: String,
+    folders: List<FolderSummary>,
+    current: Long?,
+    onDismiss: () -> Unit,
+    onMove: (Long?) -> Unit,
+    onMoveToNew: (String) -> Unit,
+) {
+    var creating by remember { mutableStateOf(false) }
+    if (creating) {
+        NameDialog("Nueva carpeta", "", "Crear y mover", onDismiss = onDismiss, onConfirm = onMoveToNew)
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mover «$docName»", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            LazyColumn {
+                if (current != null) {
+                    item { MoveOption(Icons.Default.Home, "Inicio (sin carpeta)") { onMove(null) } }
+                }
+                items(folders.filter { it.id != current }, key = { it.id }) { f ->
+                    MoveOption(AppIcons.Folder, f.name) { onMove(f.id) }
+                }
+                item { MoveOption(AppIcons.NewFolder, "Nueva carpeta…") { creating = true } }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun MoveOption(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Palette.Ink, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun NameDialog(title: String, initial: String, confirm: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                placeholder = { Text("Ej.: Trámites, Facturas, Salud") },
+            )
+        },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(text) }) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+private fun Modifier.dashed(color: Color) = drawBehind {
+    val stroke = 1.5.dp.toPx()
+    drawRoundRect(
+        color = color.copy(alpha = 0.5f),
+        topLeft = Offset(stroke / 2, stroke / 2),
+        size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(16.dp.toPx()),
+        style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))),
+    )
 }

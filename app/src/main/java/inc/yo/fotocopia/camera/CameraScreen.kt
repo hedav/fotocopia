@@ -80,7 +80,7 @@ import java.io.InputStream
 import java.util.concurrent.Executors
 
 @Composable
-fun CameraScreen(documentId: Long, onPageCreated: (Long) -> Unit, onImported: (Long) -> Unit, onBack: () -> Unit) {
+fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long) -> Unit, onImported: (Long) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val repository = repository()
@@ -103,7 +103,7 @@ fun CameraScreen(documentId: Long, onPageCreated: (Long) -> Unit, onImported: (L
         scope.launch {
             try {
                 val original = withContext(Dispatchers.IO) { ImageFiles.importImage(context, open) }
-                onPageCreated(repository.addPage(documentId, original))
+                onPageCreated(repository.addPage(documentId, original, folderId))
             } catch (e: Exception) {
                 Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
                 busy = false
@@ -114,7 +114,7 @@ fun CameraScreen(documentId: Long, onPageCreated: (Long) -> Unit, onImported: (L
     }
 
     // Galería: varias imágenes a la vez, recortadas y filtradas automáticamente.
-    val importer = rememberImageImport(documentId, onImported)
+    val importer = rememberImageImport(documentId, onImported, folderId)
 
     val resolution = remember {
         ResolutionSelector.Builder()

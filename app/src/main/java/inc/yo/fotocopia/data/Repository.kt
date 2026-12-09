@@ -22,7 +22,21 @@ data class ImportResult(val documentId: Long, val imported: Int, val failed: Int
 
 class Repository(private val context: Context, private val dao: ScanDao) {
 
-    val documents = dao.documents()
+    /** Documentos de una carpeta; null = los sueltos del inicio. */
+    fun documents(folderId: Long?) = dao.documents(folderId)
+
+    val folders = dao.folders()
+
+    fun folder(id: Long) = dao.folder(id)
+
+    suspend fun createFolder(name: String): Long =
+        dao.insertFolder(FolderEntity(name = name.trim(), createdAt = System.currentTimeMillis()))
+
+    suspend fun renameFolder(id: Long, name: String) = dao.renameFolder(id, name.trim())
+
+    suspend fun deleteFolder(id: Long) = dao.deleteFolder(id)
+
+    suspend fun moveDocument(documentId: Long, folderId: Long?) = dao.moveDocument(documentId, folderId)
 
     fun document(id: Long) = dao.document(id)
 
@@ -39,20 +53,20 @@ class Repository(private val context: Context, private val dao: ScanDao) {
         dao.setWatermark(documentId, text?.trim()?.ifBlank { null }, System.currentTimeMillis())
 
     /** Crea un documento vacío (p. ej. un documento de identidad que se llenará lado por lado). */
-    suspend fun createDocument(kind: DocumentKind): Long = withContext(Dispatchers.IO) {
+    suspend fun createDocument(kind: DocumentKind, folderId: Long? = null): Long = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val prefix = if (kind == DocumentKind.ID) "Documento de identidad" else "Escaneo"
-        dao.insertDocument(DocumentEntity(name = defaultName(now, prefix), createdAt = now, updatedAt = now, kind = kind.name))
+        dao.insertDocument(DocumentEntity(name = defaultName(now, prefix), createdAt = now, updatedAt = now, kind = kind.name, folderId = folderId))
     }
 
     /**
      * Agrega una foto como nueva página. Si [documentId] no existe (<= 0) crea un documento nuevo.
      * Devuelve el id de la página, con las esquinas ya detectadas automáticamente.
      */
-    suspend fun addPage(documentId: Long, original: File): Long = withContext(Dispatchers.IO) {
+    suspend fun addPage(documentId: Long, original: File, folderId: Long? = null): Long = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val docId = if (documentId > 0) documentId
-        else dao.insertDocument(DocumentEntity(name = defaultName(now), createdAt = now, updatedAt = now))
+        else dao.insertDocument(DocumentEntity(name = defaultName(now), createdAt = now, updatedAt = now, folderId = folderId))
 
         val preview = ImageFiles.load(original.path, 1000)
         val quad = DocumentDetector.detect(preview) ?: Quad.FULL
@@ -82,6 +96,7 @@ class Repository(private val context: Context, private val dao: ScanDao) {
     suspend fun importImages(
         documentId: Long,
         uris: List<Uri>,
+        folderId: Long? = null,
         onProgress: (Int, Int) -> Unit,
     ): ImportResult = withContext(Dispatchers.IO) {
         var docId = documentId
@@ -96,7 +111,7 @@ class Repository(private val context: Context, private val dao: ScanDao) {
                 val original = ImageFiles.importImage(context) {
                     context.contentResolver.openInputStream(uri) ?: error("No se pudo abrir la imagen")
                 }
-                val pageId = addPage(docId, original)
+                val pageId = addPage(docId, original, folderId)
                 val page = dao.page(pageId)!!
                 docId = page.documentId
                 val result = renderPage(page)
