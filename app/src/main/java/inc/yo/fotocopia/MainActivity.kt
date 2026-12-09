@@ -9,6 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import inc.yo.fotocopia.data.DocumentKind
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.mutableStateOf
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -64,6 +67,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppNavigation(shared: List<Uri>, onSharedConsumed: () -> Unit) {
     val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
+    val repository = repository()
     val docArg = listOf(navArgument("docId") { type = NavType.LongType })
     val pageArgs = listOf(
         navArgument("pageId") { type = NavType.LongType },
@@ -88,6 +93,9 @@ private fun AppNavigation(shared: List<Uri>, onSharedConsumed: () -> Unit) {
                 importer = if (sharedImport.busy) sharedImport else importer,
                 onOpen = ::openDocument,
                 onCamera = { nav.navigate("camera/-1") },
+                onNewId = {
+                    scope.launch { openDocument(repository.createDocument(DocumentKind.ID)) }
+                },
             )
         }
         composable("camera/{docId}", arguments = docArg) { entry ->

@@ -65,7 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import inc.yo.fotocopia.Settings
+import inc.yo.fotocopia.data.DocumentKind
 import inc.yo.fotocopia.data.Exporter
+import inc.yo.fotocopia.data.Repository
 import inc.yo.fotocopia.data.PageEntity
 import inc.yo.fotocopia.data.PageSize
 import inc.yo.fotocopia.processing.ScanMode
@@ -114,6 +116,14 @@ fun DocumentScreen(
     var pendingSave by remember { mutableStateOf<File?>(null) }
 
     val name = document?.name ?: ""
+    val isId = document?.kind == DocumentKind.ID.name
+    var idScale by remember { mutableStateOf(Settings.idScale(context)) }
+    val full = isId && pages.size >= Repository.ID_SIDES
+
+    /** PDF del documento: hojas normales, o frente y reverso en una hoja si es de identidad. */
+    suspend fun pdf(size: PageSize, mode: ScanMode? = null) =
+        if (isId) Exporter.buildIdPdf(context, repository, name, pages, size, mode, idScale)
+        else Exporter.buildPdf(context, repository, name, pages, size, mode)
 
     fun runExport(block: suspend () -> Unit) {
         busy = true
@@ -147,7 +157,11 @@ fun DocumentScreen(
                         Column(Modifier.clickable { renaming = true }) {
                             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                if (pages.size == 1) "1 página" else "${pages.size} páginas",
+                                when {
+                                    isId -> "Frente y reverso en una hoja"
+                                    pages.size == 1 -> "1 página"
+                                    else -> "${pages.size} páginas"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Palette.Muted,
                             )
@@ -162,7 +176,7 @@ fun DocumentScreen(
                             enabled = !busy && pages.isNotEmpty(),
                             onClick = {
                                 runExport {
-                                    val file = Exporter.buildPdf(context, repository, name, pages, Settings.pageSize(context))
+                                    val file = pdf(Settings.pageSize(context))
                                     Exporter.share(context, file, "application/pdf")
                                 }
                             },
@@ -174,7 +188,7 @@ fun DocumentScreen(
                 ScanBar(
                     onImport = importer::pick,
                     onCamera = onCamera,
-                    enabled = !busy && !importer.busy,
+                    enabled = !busy && !importer.busy && !full,
                     trailing = {
                         BarAction(AppIcons.Pdf, "PDF", enabled = !busy && pages.isNotEmpty()) { exporting = true }
                     },
@@ -182,7 +196,18 @@ fun DocumentScreen(
             },
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
-                if (stored != null && pages.isEmpty()) {
+                if (isId) {
+                    IdSheet(
+                        pages = pages,
+                        scale = idScale,
+                        pageSize = Settings.pageSize(context),
+                        onScale = {
+                            idScale = it
+                            Settings.setIdScale(context, it)
+                        },
+                        onOpen = onOpenPage,
+                    )
+                } else if (stored != null && pages.isEmpty()) {
                     Text(
                         "Documento vacío.\nAgrega páginas con la cámara o importando imágenes.",
                         color = Palette.Muted,
@@ -190,7 +215,7 @@ fun DocumentScreen(
                         modifier = Modifier.align(Alignment.Center).padding(32.dp),
                     )
                 }
-                PageGrid(
+                if (!isId) PageGrid(
                     pages = pages,
                     onMove = { from, to -> pages = pages.toMutableList().apply { add(to, removeAt(from)) } },
                     onDropped = { scope.launch { repository.reorder(pages.map { it.id }, documentId) } },
@@ -208,7 +233,7 @@ fun DocumentScreen(
             onSave = { size, filter ->
                 exporting = false
                 runExport {
-                    val file = Exporter.buildPdf(context, repository, name, pages, size, filter.mode)
+                    val file = pdf(size, filter.mode)
                     pendingSave = file
                     savePdfLauncher.launch(file.name)
                 }
@@ -216,7 +241,7 @@ fun DocumentScreen(
             onShare = { size, filter ->
                 exporting = false
                 runExport {
-                    Exporter.share(context, Exporter.buildPdf(context, repository, name, pages, size, filter.mode), "application/pdf")
+                    Exporter.share(context, pdf(size, filter.mode), "application/pdf")
                 }
             },
         )

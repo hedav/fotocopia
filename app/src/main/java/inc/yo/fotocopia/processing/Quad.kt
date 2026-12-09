@@ -15,6 +15,14 @@ data class Quad(val tl: Corner, val tr: Corner, val br: Corner, val bl: Corner) 
         else -> copy(bl = corner)
     }
 
+    /** true si el cuadrilátero, medido en una imagen de [width]×[height], es más alto que ancho. */
+    fun isPortrait(width: Int, height: Int): Boolean {
+        fun d(a: Corner, b: Corner) = kotlin.math.hypot(((a.x - b.x) * width).toDouble(), ((a.y - b.y) * height).toDouble())
+        val w = maxOf(d(tl, tr), d(bl, br))
+        val h = maxOf(d(tl, bl), d(tr, br))
+        return h > w * 1.1
+    }
+
     fun serialize(): String = corners.joinToString(";") { "${it.x},${it.y}" }
 
     companion object {

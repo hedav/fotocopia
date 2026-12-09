@@ -22,7 +22,11 @@ data class DocumentEntity(
     val name: String,
     val createdAt: Long,
     val updatedAt: Long,
+    /** [DocumentKind]: DOC (hojas) o ID (documento de identidad: frente y reverso en una hoja). */
+    @ColumnInfo(defaultValue = "DOC") val kind: String = DocumentKind.DOC.name,
 )
+
+enum class DocumentKind { DOC, ID }
 
 @Entity(
     tableName = "pages",
@@ -53,6 +57,7 @@ data class PageEntity(
 data class DocumentSummary(
     val id: Long,
     val name: String,
+    val kind: String,
     val updatedAt: Long,
     val pageCount: Int,
     val thumbPath: String?,
@@ -63,7 +68,7 @@ interface ScanDao {
 
     @Query(
         """
-        SELECT d.id, d.name, d.updatedAt, COUNT(p.id) AS pageCount,
+        SELECT d.id, d.name, d.kind, d.updatedAt, COUNT(p.id) AS pageCount,
             (SELECT COALESCE(p2.processedPath, p2.originalPath) FROM pages p2
              WHERE p2.documentId = d.id ORDER BY p2.position LIMIT 1) AS thumbPath
         FROM documents d LEFT JOIN pages p ON p.documentId = d.id
@@ -74,6 +79,12 @@ interface ScanDao {
 
     @Query("SELECT * FROM documents WHERE id = :id")
     fun document(id: Long): Flow<DocumentEntity?>
+
+    @Query("SELECT * FROM documents WHERE id = :id")
+    suspend fun documentOnce(id: Long): DocumentEntity?
+
+    @Query("SELECT COUNT(*) FROM pages WHERE documentId = :documentId")
+    suspend fun pageCount(documentId: Long): Int
 
     @Query("SELECT * FROM pages WHERE documentId = :documentId ORDER BY position")
     fun pages(documentId: Long): Flow<List<PageEntity>>
@@ -120,7 +131,7 @@ interface ScanDao {
     suspend fun emptyDocuments(): List<DocumentEntity>
 }
 
-@Database(entities = [DocumentEntity::class, PageEntity::class], version = 2, exportSchema = false)
+@Database(entities = [DocumentEntity::class, PageEntity::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): ScanDao
 
@@ -129,6 +140,13 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE pages ADD COLUMN mode TEXT NOT NULL DEFAULT 'BW'")
+            }
+        }
+
+        /** v3: tipo de documento (hojas o documento de identidad). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE documents ADD COLUMN kind TEXT NOT NULL DEFAULT 'DOC'")
             }
         }
     }

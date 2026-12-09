@@ -48,6 +48,14 @@ object AppIcons {
             "m10 5.5h1v-3h-1v3z"
     )
 
+    /** Tarjeta de identidad: foto + renglones. */
+    val IdCard = icon(
+        "M20 4H4C2.9 4 2 4.9 2 6v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V6h16v12z" +
+            "M9 12c1.38 0 2.5-1.12 2.5-2.5S10.38 7 9 7 6.5 8.12 6.5 9.5 7.62 12 9 12z" +
+            "M13 16.5c0-1.67-2.67-2.5-4-2.5s-4 .83-4 2.5V17h8v-.5z" +
+            "M14 9h5v1.5h-5z M14 12h5v1.5h-5z"
+    )
+
     val Download = icon("M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z")
 
     private fun icon(path: String): ImageVector =

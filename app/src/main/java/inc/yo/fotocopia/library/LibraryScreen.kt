@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import inc.yo.fotocopia.Settings
+import inc.yo.fotocopia.data.DocumentKind
 import inc.yo.fotocopia.data.DocumentSummary
 import inc.yo.fotocopia.data.Exporter
 import inc.yo.fotocopia.repository
@@ -94,7 +95,7 @@ import java.util.Locale
 private val Spanish = Locale("es")
 
 @Composable
-fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () -> Unit) {
+fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () -> Unit, onNewId: () -> Unit) {
     val context = LocalContext.current
     val repository = repository()
     val scope = rememberCoroutineScope()
@@ -164,6 +165,7 @@ fun LibraryScreen(importer: ImageImport, onOpen: (Long) -> Unit, onCamera: () ->
             onToggle = { fabOpen = !fabOpen },
             onCamera = { fabOpen = false; onCamera() },
             onImport = { fabOpen = false; importer.pick() },
+            onNewId = { fabOpen = false; onNewId() },
         )
 
         ImportOverlay(importer)
@@ -276,7 +278,13 @@ private fun DocumentRow(
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Pill(if (doc.pageCount == 1) "1 pág" else "${doc.pageCount} págs")
+                Pill(
+                    when {
+                        doc.kind == DocumentKind.ID.name -> "Identidad"
+                        doc.pageCount == 1 -> "1 pág"
+                        else -> "${doc.pageCount} págs"
+                    }
+                )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     SimpleDateFormat("d MMM · HH:mm", Spanish).format(Date(doc.updatedAt)),
@@ -326,6 +334,7 @@ private fun NewScanFab(
     onToggle: () -> Unit,
     onCamera: () -> Unit,
     onImport: () -> Unit,
+    onNewId: () -> Unit,
 ) {
     val angle by animateFloatAsState(if (open) 45f else 0f, label = "fab")
     Box(Modifier.fillMaxSize()) {
@@ -347,6 +356,7 @@ private fun NewScanFab(
                 exit = fadeOut() + slideOutVertically { it / 2 },
             ) {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FabOption(AppIcons.IdCard, "Documento de identidad", "Frente y reverso en una hoja", onNewId)
                     FabOption(AppIcons.Camera, "Cámara", "Escanear una hoja", onCamera)
                     FabOption(AppIcons.Gallery, "Importar fotos", "Varias a la vez", onImport)
                     Spacer(Modifier.height(4.dp))

@@ -32,6 +32,13 @@ class Repository(private val context: Context, private val dao: ScanDao) {
 
     suspend fun page(id: Long) = dao.page(id)
 
+    /** Crea un documento vacío (p. ej. un documento de identidad que se llenará lado por lado). */
+    suspend fun createDocument(kind: DocumentKind): Long = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val prefix = if (kind == DocumentKind.ID) "Documento de identidad" else "Escaneo"
+        dao.insertDocument(DocumentEntity(name = defaultName(now, prefix), createdAt = now, updatedAt = now, kind = kind.name))
+    }
+
     /**
      * Agrega una foto como nueva página. Si [documentId] no existe (<= 0) crea un documento nuevo.
      * Devuelve el id de la página, con las esquinas ya detectadas automáticamente.
@@ -43,6 +50,9 @@ class Repository(private val context: Context, private val dao: ScanDao) {
 
         val preview = ImageFiles.load(original.path, 1000)
         val quad = DocumentDetector.detect(preview) ?: Quad.FULL
+        // Documento de identidad: si la tarjeta quedó vertical en la foto, se gira a horizontal.
+        val isId = dao.documentOnce(docId)?.kind == DocumentKind.ID.name
+        val rotation = if (isId && quad.isPortrait(preview.width, preview.height)) 90 else 0
         preview.recycle()
 
         dao.insertPage(
@@ -51,7 +61,7 @@ class Repository(private val context: Context, private val dao: ScanDao) {
                 position = dao.maxPosition(docId) + 1,
                 originalPath = original.path,
                 corners = quad.serialize(),
-                rotation = 0,
+                rotation = rotation,
                 intensity = ScanPipeline.DEFAULT_INTENSITY,
                 processedPath = null,
                 mode = Settings.mode(context).name,
@@ -70,6 +80,10 @@ class Repository(private val context: Context, private val dao: ScanDao) {
     ): ImportResult = withContext(Dispatchers.IO) {
         var docId = documentId
         var failed = 0
+        // Un documento de identidad solo tiene frente y reverso.
+        val uris = if (documentId > 0 && dao.documentOnce(documentId)?.kind == DocumentKind.ID.name) {
+            uris.take((ID_SIDES - dao.pageCount(documentId)).coerceAtLeast(0))
+        } else uris
         uris.forEachIndexed { index, uri ->
             withContext(Dispatchers.Main) { onProgress(index, uris.size) }
             try {
@@ -153,6 +167,10 @@ class Repository(private val context: Context, private val dao: ScanDao) {
         page.processedPath?.let { File(it).delete() }
     }
 
-    private fun defaultName(now: Long) =
-        "Escaneo " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(now))
+    private fun defaultName(now: Long, prefix: String = "Escaneo") =
+        "$prefix " + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(now))
+
+    companion object {
+        const val ID_SIDES = 2
+    }
 }
