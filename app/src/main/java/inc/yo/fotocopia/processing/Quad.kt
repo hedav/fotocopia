@@ -23,6 +23,16 @@ data class Quad(val tl: Corner, val tr: Corner, val br: Corner, val bl: Corner) 
         return h > w * 1.1
     }
 
+    /** Mezcla con [other]: t = 0 queda igual, t = 1 pasa a [other]. Suaviza el marco en vivo. */
+    fun lerp(other: Quad, t: Float): Quad {
+        fun mix(a: Corner, b: Corner) = Corner(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        return Quad(mix(tl, other.tl), mix(tr, other.tr), mix(br, other.br), mix(bl, other.bl))
+    }
+
+    /** Mayor desplazamiento entre esquinas correspondientes (coordenadas normalizadas). */
+    fun distanceTo(other: Quad): Float =
+        corners.zip(other.corners).maxOf { (a, b) -> kotlin.math.hypot(a.x - b.x, a.y - b.y) }
+
     fun serialize(): String = corners.joinToString(";") { "${it.x},${it.y}" }
 
     companion object {

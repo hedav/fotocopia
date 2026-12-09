@@ -63,15 +63,19 @@ class Repository(private val context: Context, private val dao: ScanDao) {
      * Agrega una foto como nueva página. Si [documentId] no existe (<= 0) crea un documento nuevo.
      * Devuelve el id de la página, con las esquinas ya detectadas automáticamente.
      */
-    suspend fun addPage(documentId: Long, original: File, folderId: Long? = null): Long = withContext(Dispatchers.IO) {
+    suspend fun addPage(documentId: Long, original: File, folderId: Long? = null, hint: Quad? = null): Long = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val docId = if (documentId > 0) documentId
         else dao.insertDocument(DocumentEntity(name = defaultName(now), createdAt = now, updatedAt = now, folderId = folderId))
 
         val preview = ImageFiles.load(original.path, 1000)
-        val quad = DocumentDetector.detect(preview) ?: Quad.FULL
-        // Documento de identidad: si la tarjeta quedó vertical en la foto, se gira a horizontal.
+        // Si la foto final no deja ver la hoja, se usa el marco que se veía en la cámara.
         val isId = dao.documentOnce(docId)?.kind == DocumentKind.ID.name
+        // Tarjetas (DNI, cédula): ocupan poco del encuadre.
+        val minArea = if (isId) DocumentDetector.MIN_AREA_CARD else DocumentDetector.MIN_AREA_SHEET
+        // Si la foto final no deja ver el borde, se usa el marco de la cámara (o la guía de tarjeta).
+        val quad = DocumentDetector.detect(preview, minArea) ?: hint ?: Quad.FULL
+        // Documento de identidad: si la tarjeta quedó vertical en la foto, se gira a horizontal.
         val rotation = if (isId && quad.isPortrait(preview.width, preview.height)) 90 else 0
         preview.recycle()
 

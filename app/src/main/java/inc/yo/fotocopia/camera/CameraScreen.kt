@@ -61,9 +61,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import inc.yo.fotocopia.processing.Corner
 import inc.yo.fotocopia.processing.DocumentDetector
 import inc.yo.fotocopia.processing.ImageFiles
 import inc.yo.fotocopia.processing.Quad
+import inc.yo.fotocopia.data.DocumentKind
 import inc.yo.fotocopia.repository
 import inc.yo.fotocopia.ui.AppIcons
 import inc.yo.fotocopia.ui.ImportOverlay
@@ -96,6 +98,11 @@ fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long)
 
     var busy by remember { mutableStateOf(false) }
     var liveQuad by remember { mutableStateOf<Quad?>(null) }
+    // Documento de identidad: guía con forma de tarjeta y detector para objetos pequeños.
+    var isId by remember { mutableStateOf(false) }
+    LaunchedEffect(documentId) {
+        isId = documentId > 0 && repository.documentOnce(documentId)?.kind == DocumentKind.ID.name
+    }
     var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_AUTO) }
 
     fun importAndContinue(open: () -> InputStream, cleanup: () -> Unit = {}) {
@@ -103,7 +110,7 @@ fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long)
         scope.launch {
             try {
                 val original = withContext(Dispatchers.IO) { ImageFiles.importImage(context, open) }
-                onPageCreated(repository.addPage(documentId, original, folderId))
+                onPageCreated(repository.addPage(documentId, original, folderId, hint = liveQuad ?: if (isId) CARD_GUIDE else null))
             } catch (e: Exception) {
                 Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
                 busy = false
@@ -154,13 +161,21 @@ fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long)
                 )
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
+            // Marco estable: se suaviza el movimiento y se conserva unos cuadros si la detección falla.
+            var misses = 0
             analysis.setAnalyzer(analysisExecutor) { proxy ->
-                liveQuad = try {
-                    detectLive(proxy)
+                val found = try {
+                    detectLive(proxy, if (isId) DocumentDetector.MIN_AREA_CARD else DocumentDetector.MIN_AREA_SHEET)
                 } catch (e: Exception) {
                     null
                 } finally {
                     proxy.close()
+                }
+                val previous = liveQuad
+                liveQuad = when {
+                    found == null -> if (++misses > MAX_MISSES) null else previous
+                    previous == null || previous.distanceTo(found) > JUMP -> found.also { misses = 0 }
+                    else -> previous.lerp(found, 0.45f).also { misses = 0 }
                 }
             }
             provider.unbindAll()
@@ -207,6 +222,20 @@ fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long)
                 Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) {
                     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
                     Canvas(Modifier.fillMaxSize()) {
+                        if (isId) {
+                            // Guía de tarjeta: resaltada mientras busca, tenue cuando ya detectó.
+                            val g = CARD_GUIDE
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = if (liveQuad == null) 0.9f else 0.35f),
+                                topLeft = Offset(g.tl.x * size.width, g.tl.y * size.height),
+                                size = androidx.compose.ui.geometry.Size((g.tr.x - g.tl.x) * size.width, (g.bl.y - g.tl.y) * size.height),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(24f, 14f)),
+                                ),
+                            )
+                        }
                         val quad = liveQuad ?: return@Canvas
                         val path = Path().apply {
                             quad.corners.forEachIndexed { i, c ->
@@ -229,6 +258,24 @@ fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long)
                 }
             }
             if (busy) CircularProgressIndicator()
+            if (hasPermission && !busy) {
+                val found = liveQuad != null
+                Text(
+                    when {
+                        found && isId -> "Documento detectado · toma la foto"
+                        found -> "Hoja detectada · toma la foto"
+                        isId -> "Encuadra el documento dentro del marco"
+                        else -> "Buscando la hoja… mejor sobre un fondo que contraste"
+                    },
+                    color = if (found) Color.White else Color(0xFFE0E0E0),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 16.dp)
+                        .background(if (found) Palette.Accent else Color(0x99000000), androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
         }
 
         Row(
@@ -278,8 +325,22 @@ fun CameraScreen(documentId: Long, folderId: Long? = null, onPageCreated: (Long)
     ImportOverlay(importer)
 }
 
+/** Cuadros seguidos sin detectar antes de ocultar el marco (~0,5 s). */
+private const val MAX_MISSES = 6
+
+/**
+ * Guía para tarjetas ID-1 (85,6 × 54 mm) en la vista 3:4 vertical: 86 % del ancho, centrada.
+ * Alto normalizado = (0,86 / 1,586) / (4/3) ≈ 0,407. Si no se detecta el borde, se recorta por aquí.
+ */
+private val CARD_GUIDE = Quad(
+    Corner(0.07f, 0.2967f), Corner(0.93f, 0.2967f), Corner(0.93f, 0.7033f), Corner(0.07f, 0.7033f),
+)
+
+/** Si el marco salta más que esto, es otra posición: se reemplaza sin suavizar. */
+private const val JUMP = 0.12f
+
 /** Detección en vivo sobre el canal de luminancia (Y) del cuadro de análisis. */
-private fun detectLive(proxy: ImageProxy): Quad? {
+private fun detectLive(proxy: ImageProxy, minAreaRatio: Double): Quad? {
     val plane = proxy.planes[0]
     val width = proxy.width
     val height = proxy.height
@@ -299,7 +360,7 @@ private fun detectLive(proxy: ImageProxy): Quad? {
             else -> null
         }
         if (code != null) Core.rotate(gray, rotated, code) else gray.copyTo(rotated)
-        return DocumentDetector.detectGray(rotated)
+        return DocumentDetector.detectGray(rotated, minAreaRatio)
     } finally {
         gray.release()
         rotated.release()
